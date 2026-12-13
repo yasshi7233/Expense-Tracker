@@ -1,7 +1,7 @@
 from datetime import datetime, date
 import csv
 import io as stdlib_io
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from flask import Blueprint, render_template, redirect, url_for, flash, request, make_response, abort
 from flask_login import login_required, current_user
 from app.extensions import db
@@ -64,7 +64,7 @@ def add():
             date=form.date.data.strftime('%Y-%m-%d'),
             type=form.type.data,
             category=form.category.data,
-            amount=Decimal(str(form.amount.data)),
+            amount=form.amount.data.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
             note=(form.note.data or '').strip()
         )
         db.session.add(txn)
@@ -87,7 +87,7 @@ def edit(id):
         txn.date = form.date.data.strftime('%Y-%m-%d')
         txn.type = form.type.data
         txn.category = form.category.data
-        txn.amount = Decimal(str(form.amount.data))
+        txn.amount = form.amount.data.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
         txn.note = (form.note.data or '').strip()
         db.session.commit()
         flash('Transaction updated successfully!', 'success')
@@ -96,7 +96,7 @@ def edit(id):
         form.date.data = datetime.strptime(txn.date, '%Y-%m-%d').date()
         form.type.data = txn.type
         form.category.data = txn.category
-        form.amount.data = float(txn.amount)
+        form.amount.data = txn.amount
         form.note.data = txn.note
 
     return render_template('transactions/edit.html', form=form, transaction=txn, categories=CATEGORIES)
@@ -141,7 +141,7 @@ def export():
             sanitize_csv_cell(r.date),
             sanitize_csv_cell(r.type),
             sanitize_csv_cell(r.category),
-            f"{r.amount:.2f}",
+            f"{Decimal(r.amount):.2f}",
             sanitize_csv_cell(r.note or '')
         ])
 
@@ -149,18 +149,3 @@ def export():
     response.headers['Content-Type'] = 'text/csv; charset=utf-8'
     response.headers['Content-Disposition'] = f'attachment; filename=transactions_{datetime.now().strftime("%Y%m%d")}.csv'
     return response
-
-@transactions_bp.route('/claim-legacy', methods=['POST'])
-@login_required
-def claim_legacy():
-    """Allows claiming legacy unassigned transactions (from pre-auth database) into this user account."""
-    unassigned = Transaction.query.filter_by(user_id=None).all()
-    count = len(unassigned)
-    if count == 0:
-        flash('No unassigned legacy transactions found to claim.', 'info')
-    else:
-        for t in unassigned:
-            t.user_id = current_user.id
-        db.session.commit()
-        flash(f'Successfully claimed {count} legacy transactions into your account!', 'success')
-    return redirect(url_for('dashboard.index'))

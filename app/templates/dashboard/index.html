@@ -40,20 +40,6 @@
   </div>
 </div>
 
-<!-- Legacy unclaimed warning banner if any exists -->
-{% if has_unclaimed %}
-<div class="alert alert-warning d-flex justify-content-between align-items-center mb-4">
-  <div>
-    <i class="bi bi-info-circle me-2"></i>
-    <strong>Unclaimed Legacy Records:</strong> Found transactions from before authentication was enabled.
-  </div>
-  <form method="POST" action="{{ url_for('transactions.claim_legacy') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button type="submit" class="btn-custom btn-sm-custom btn-primary-custom">Claim Records</button>
-  </form>
-</div>
-{% endif %}
-
 <!-- Key Metrics Stat Cards -->
 <div class="row g-3 mb-4">
   <div class="col-md-4">

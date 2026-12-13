@@ -1,74 +1,121 @@
-import pytest
+import re
 from decimal import Decimal
+import pytest
+from sqlalchemy.exc import IntegrityError
 from app.extensions import db
-from app.models import Transaction
+from app.models import Transaction, User
 
-def test_data_isolation_between_users(client, user_a, user_b):
-    # Log in as user A and add a transaction
+
+def test_data_isolation_and_resource_authorization(client, user_a, user_b):
     client.post('/auth/login', data={'email': user_a.email, 'password': 'Password123!'}, follow_redirects=True)
     res = client.post('/transactions/add', data={
         'date': '2026-10-15',
         'type': 'expense',
         'category': 'Food',
         'amount': '450.00',
-        'note': 'Private dinner'
+        'note': 'Private dinner',
     }, follow_redirects=True)
     assert res.status_code == 200
 
     txn_a = Transaction.query.filter_by(user_id=user_a.id).first()
     assert txn_a is not None
-    assert float(txn_a.amount) == 450.00
+    assert txn_a.amount == Decimal('450.00')
 
-    # Log out user A and log in as user B
     client.post('/auth/logout', follow_redirects=True)
     client.post('/auth/login', data={'email': user_b.email, 'password': 'Password123!'}, follow_redirects=True)
 
-    # User B views transaction list -> must not see User A's transaction
-    res = client.get('/transactions/')
-    assert b'Private dinner' not in res.data
+    # User B cannot list, edit (403), or delete (403) User A's transaction
+    list_res = client.get('/transactions/')
+    assert b'Private dinner' not in list_res.data
 
-    # User B attempts to edit User A's transaction directly by ID -> must receive 403 Forbidden
-    res_edit = client.post(f'/transactions/edit/{txn_a.id}', data={
+    assert client.post(f'/transactions/edit/{txn_a.id}', data={
         'date': '2026-10-15',
         'type': 'expense',
         'category': 'Food',
         'amount': '999.00',
-        'note': 'Tampered'
-    })
-    assert res_edit.status_code == 403
+        'note': 'Tampered',
+    }).status_code == 403
+    assert client.post(f'/transactions/delete/{txn_a.id}').status_code == 403
 
-    # User B attempts to delete User A's transaction -> must receive 403 Forbidden
-    res_del = client.post(f'/transactions/delete/{txn_a.id}')
-    assert res_del.status_code == 403
+    # Nonexistent records return 404; GET delete returns 405
+    assert client.get('/transactions/edit/999999').status_code == 404
+    assert client.post('/transactions/delete/999999').status_code == 404
+    assert client.get(f'/transactions/delete/{txn_a.id}').status_code == 405
 
-    # Transaction must remain unchanged in DB
     refreshed = db.session.get(Transaction, txn_a.id)
     assert refreshed.note == 'Private dinner'
-    assert float(refreshed.amount) == 450.00
+    assert refreshed.amount == Decimal('450.00')
 
 
-def test_legacy_claim_requires_post(client, user_a):
-    legacy = Transaction(
-        user_id=None,
+def test_legacy_claim_removed_and_ownership_enforced(client, user_a):
+    client.post('/auth/login', data={'email': user_a.email, 'password': 'Password123!'}, follow_redirects=True)
+    assert client.get('/transactions/claim-legacy').status_code == 404
+    assert client.post('/transactions/claim-legacy').status_code == 404
+
+    # NULL user_id and nonexistent FK user_id are rejected at the database layer
+    for bad_user_id in (None, 999999):
+        db.session.add(Transaction(
+            user_id=bad_user_id,
+            date='2026-10-20',
+            type='expense',
+            category='Other',
+            amount=Decimal('10.00'),
+            note='Invalid owner',
+        ))
+        with pytest.raises(IntegrityError):
+            db.session.commit()
+        db.session.rollback()
+
+    # Valid owner succeeds and cascades on user deletion
+    owned_txn = Transaction(
+        user_id=user_a.id,
         date='2026-10-20',
         type='expense',
         category='Other',
         amount=Decimal('10.00'),
-        note='Legacy transaction',
+        note='Owned txn',
     )
-    db.session.add(legacy)
+    db.session.add(owned_txn)
     db.session.commit()
+    txn_id = owned_txn.id
 
-    client.post('/auth/login', data={
+    db.session.delete(db.session.get(User, user_a.id))
+    db.session.commit()
+    assert db.session.get(Transaction, txn_id) is None
+
+
+def test_csrf_protection_enforced_when_enabled(app, client, user_a, monkeypatch):
+    monkeypatch.setitem(app.config, 'WTF_CSRF_ENABLED', True)
+
+    assert client.post('/auth/login', data={
         'email': user_a.email,
         'password': 'Password123!',
+    }).status_code == 400
+
+    assert client.post('/auth/login', data={
+        'email': user_a.email,
+        'password': 'Password123!',
+        'csrf_token': 'invalid-token',
+    }).status_code == 400
+
+    login_page = client.get('/auth/login')
+    match = re.search(r'name="csrf_token"[^>]*value="([^"]+)"', login_page.data.decode('utf-8'))
+    assert match is not None
+
+    res_ok = client.post('/auth/login', data={
+        'email': user_a.email,
+        'password': 'Password123!',
+        'csrf_token': match.group(1),
     }, follow_redirects=True)
+    assert res_ok.status_code == 200
+    assert b'Welcome back' in res_ok.data
 
-    get_res = client.get('/transactions/claim-legacy')
-    assert get_res.status_code == 405
-    assert db.session.get(Transaction, legacy.id).user_id is None
+    assert client.post('/transactions/add', data={
+        'date': '2026-10-20',
+        'type': 'expense',
+        'category': 'Food',
+        'amount': '10.00',
+        'note': 'No CSRF',
+    }).status_code == 400
 
-    post_res = client.post('/transactions/claim-legacy', follow_redirects=True)
-    assert post_res.status_code == 200
-    assert db.session.get(Transaction, legacy.id).user_id == user_a.id
-
+    assert client.post('/auth/logout').status_code == 400

@@ -9,10 +9,10 @@ def create_app(config_name=None):
     if config_name is None:
         config_name = os.environ.get('FLASK_CONFIG', 'default')
 
-    # Configure root-level static folder and app/templates folder using Path(__file__).resolve()
-    base_dir = Path(__file__).resolve().parent.parent
-    static_dir = str(base_dir / 'static')
-    template_dir = str(Path(__file__).resolve().parent / 'templates')
+    # Configure app/static and app/templates folders using Path(__file__).resolve()
+    app_dir = Path(__file__).resolve().parent
+    static_dir = str(app_dir / 'static')
+    template_dir = str(app_dir / 'templates')
 
     app = Flask(__name__, static_folder=static_dir, template_folder=template_dir)
     cfg_class = config[config_name]

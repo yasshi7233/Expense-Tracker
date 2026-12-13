@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 from app.extensions import db
 
 CATEGORIES = ['Food', 'Transport', 'Rent', 'Salary', 'Entertainment', 'Health', 'Other']
@@ -7,7 +8,12 @@ class Transaction(db.Model):
     __tablename__ = 'transactions'
 
     id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=True, index=True)
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey('users.id', ondelete='CASCADE', name='fk_transactions_user_id_users'),
+        nullable=False,
+        index=True,
+    )
     date = db.Column(db.String(10), nullable=False, index=True) # YYYY-MM-DD
     type = db.Column(db.String(10), nullable=False) # 'income' or 'expense'
     category = db.Column(db.String(50), nullable=False)
@@ -28,6 +34,6 @@ class Transaction(db.Model):
             'date': self.date,
             'type': self.type,
             'category': self.category,
-            'amount': float(self.amount),
+            'amount': f"{Decimal(self.amount):.2f}",
             'note': self.note
         }

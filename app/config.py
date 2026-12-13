@@ -1,9 +1,13 @@
 import os
 from pathlib import Path
 from dotenv import load_dotenv
+from sqlalchemy.engine import make_url
 
 basedir = Path(__file__).resolve().parent.parent
 load_dotenv(basedir / '.env')
+
+INSECURE_DEV_SECRET = 'dev-insecure-secret-key-change-in-production'
+
 
 def normalize_database_url(url: str | None) -> str | None:
     if not url:
@@ -14,17 +18,22 @@ def normalize_database_url(url: str | None) -> str | None:
         return url.replace('postgresql://', 'postgresql+psycopg2://', 1)
     return url
 
+
+def require_postgresql_url(raw_url: str | None, env_var: str) -> str:
+    normalized = normalize_database_url(raw_url.strip() if raw_url else None)
+    if not normalized or not normalized.startswith('postgresql+psycopg2://'):
+        raise ValueError(
+            f'CRITICAL CONFIGURATION ERROR: {env_var} environment variable is required '
+            'and must be a valid PostgreSQL connection string.'
+        )
+    return normalized
+
+
 class Config:
-    SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-insecure-secret-key-change-in-production')
+    SECRET_KEY = os.environ.get('SECRET_KEY', INSECURE_DEV_SECRET)
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    
-    # Database URL compatibility
-    # Render and older platforms supply 'postgres://' or 'postgresql://'.
-    # SQLAlchemy 2.x defaults 'postgresql://' to the 'psycopg' (psycopg3) driver.
-    # Since our production driver is 'psycopg2' (via psycopg2-binary), normalize both prefixes
-    # to 'postgresql+psycopg2://' so SQLAlchemy explicitly uses psycopg2.
-    SQLALCHEMY_DATABASE_URI = normalize_database_url(os.environ.get('DATABASE_URL')) or f"sqlite:///{basedir / 'expense.db'}"
-    
+    SQLALCHEMY_DATABASE_URI = normalize_database_url(os.environ.get('DATABASE_URL'))
+
     # Cookie & session security
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = 'Lax'
@@ -35,15 +44,51 @@ class Config:
     def init_app(cls, app):
         pass
 
+
 class DevelopmentConfig(Config):
     DEBUG = True
+
+    @classmethod
+    def init_app(cls, app):
+        app.config['SQLALCHEMY_DATABASE_URI'] = require_postgresql_url(
+            os.environ.get('DATABASE_URL'), 'DATABASE_URL'
+        )
+
 
 class TestingConfig(Config):
     TESTING = True
     DEBUG = True
-    SQLALCHEMY_DATABASE_URI = 'sqlite:///:memory:'
     WTF_CSRF_ENABLED = False
     SERVER_NAME = 'localhost.localdomain'
+
+    @classmethod
+    def init_app(cls, app):
+        test_uri = require_postgresql_url(os.environ.get('TEST_DATABASE_URL'), 'TEST_DATABASE_URL')
+        test_parsed = make_url(test_uri)
+
+        if test_parsed.host not in ('localhost', '127.0.0.1', '::1'):
+            raise ValueError(
+                'CRITICAL CONFIGURATION ERROR: TEST_DATABASE_URL must point to a local PostgreSQL instance.'
+            )
+        if 'test' not in (test_parsed.database or '').lower():
+            raise ValueError(
+                'CRITICAL CONFIGURATION ERROR: TEST_DATABASE_URL must target a dedicated test database.'
+            )
+
+        dev_raw = os.environ.get('DATABASE_URL')
+        if dev_raw:
+            dev_parsed = make_url(normalize_database_url(dev_raw))
+            if (
+                test_uri == str(dev_parsed)
+                or (test_parsed.host, test_parsed.port, test_parsed.database)
+                == (dev_parsed.host, dev_parsed.port, dev_parsed.database)
+            ):
+                raise ValueError(
+                    'CRITICAL CONFIGURATION ERROR: TEST_DATABASE_URL must be isolated from DATABASE_URL.'
+                )
+
+        app.config['SQLALCHEMY_DATABASE_URI'] = test_uri
+
 
 class ProductionConfig(Config):
     DEBUG = False
@@ -53,25 +98,21 @@ class ProductionConfig(Config):
     def init_app(cls, app):
         if app.config.get('TESTING'):
             return
-        raw_db = os.environ.get('DATABASE_URL')
-        if not raw_db:
-            raise ValueError(
-                "CRITICAL CONFIGURATION ERROR: DATABASE_URL environment variable is required in production mode. "
-                "The application will not start without a valid PostgreSQL database URL to prevent data loss on ephemeral filesystems."
-            )
-        # Ensure app.config reflects normalized database url when set in environment at runtime
-        app.config['SQLALCHEMY_DATABASE_URI'] = normalize_database_url(raw_db)
+        app.config['SQLALCHEMY_DATABASE_URI'] = require_postgresql_url(
+            os.environ.get('DATABASE_URL'), 'DATABASE_URL'
+        )
 
         secret_key = os.environ.get('SECRET_KEY')
-        if not secret_key or secret_key == 'dev-insecure-secret-key-change-in-production':
+        if not secret_key or secret_key == INSECURE_DEV_SECRET:
             raise ValueError(
-                "CRITICAL CONFIGURATION ERROR: A secure SECRET_KEY environment variable is required in production mode."
+                'CRITICAL CONFIGURATION ERROR: A secure SECRET_KEY environment variable is required in production mode.'
             )
         app.config['SECRET_KEY'] = secret_key
+
 
 config = {
     'development': DevelopmentConfig,
     'testing': TestingConfig,
     'production': ProductionConfig,
-    'default': DevelopmentConfig
+    'default': DevelopmentConfig,
 }

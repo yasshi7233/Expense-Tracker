@@ -1,8 +1,9 @@
-from datetime import datetime, date, timedelta
+from datetime import date
+from decimal import Decimal
 from flask import Blueprint, render_template, request
-from flask_login import login_required, current_user
-from app.models import Transaction, CATEGORIES
-from charts import make_pie_chart, make_bar_chart
+from flask_login import current_user
+from app.models import Transaction
+from app.core.charts import make_pie_chart, make_bar_chart
 
 dashboard_bp = Blueprint('dashboard', __name__)
 
@@ -32,15 +33,21 @@ def index():
         period_txns = [t for t in txns if t.date.startswith(selected_month)]
         period_label = selected_month
 
-    total_income = sum(float(t.amount) for t in period_txns if t.type == 'income')
-    total_expense = sum(float(t.amount) for t in period_txns if t.type == 'expense')
+    total_income = sum(
+        (t.amount for t in period_txns if t.type == 'income'),
+        Decimal('0.00'),
+    )
+    total_expense = sum(
+        (t.amount for t in period_txns if t.type == 'expense'),
+        Decimal('0.00'),
+    )
     net_savings = total_income - total_expense
 
     # Category breakdown for the filtered period
     cat_totals = {}
     for t in period_txns:
         if t.type == 'expense':
-            cat_totals[t.category] = cat_totals.get(t.category, 0.0) + float(t.amount)
+            cat_totals[t.category] = cat_totals.get(t.category, Decimal('0.00')) + t.amount
 
     sorted_categories = sorted(cat_totals.items(), key=lambda x: x[1], reverse=True)
     cat_names = [c[0] for c in sorted_categories]
@@ -51,11 +58,11 @@ def index():
     for t in txns:
         m = t.date[:7]
         if m not in months_dict:
-            months_dict[m] = {'inc': 0.0, 'exp': 0.0}
+            months_dict[m] = {'inc': Decimal('0.00'), 'exp': Decimal('0.00')}
         if t.type == 'income':
-            months_dict[m]['inc'] += float(t.amount)
+            months_dict[m]['inc'] += t.amount
         else:
-            months_dict[m]['exp'] += float(t.amount)
+            months_dict[m]['exp'] += t.amount
 
     sorted_months = sorted(months_dict.keys())[-6:]
     trend_months = sorted_months
@@ -71,9 +78,6 @@ def index():
         Transaction.date.desc(), Transaction.id.desc()
     ).limit(6).all()
 
-    # Legacy unassigned transactions indicator
-    has_unclaimed = Transaction.query.filter_by(user_id=None).count() > 0
-
     return render_template('dashboard/index.html',
                            selected_month=selected_month,
                            start_date=start_date,
@@ -86,5 +90,4 @@ def index():
                            bar_chart=bar_chart,
                            categories=cat_names,
                            amounts=cat_amounts,
-                           recent_transactions=recent_transactions,
-                           has_unclaimed=has_unclaimed)
+                           recent_transactions=recent_transactions)

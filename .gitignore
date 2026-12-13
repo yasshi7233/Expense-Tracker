@@ -5,8 +5,10 @@ __pycache__/
 *$py.class
 *.pyd
 
-# Testing
+# Testing & linting caches
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 
@@ -28,11 +30,15 @@ env/
 *.sqlite
 *.sqlite3
 
-# Database backups
+# Database backups & temporary files
 *.bak
 *.bak.*
 *.bak2
 *.backup
+*.old
+*.orig
+*.tmp
+*.temp
 
 # Instance data
 instance/

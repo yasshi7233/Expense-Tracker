@@ -16,7 +16,6 @@ Security & Safety:
 
 import os
 import sys
-from datetime import date
 from decimal import Decimal
 
 # Ensure project root is in sys.path
@@ -98,10 +97,10 @@ def seed_demo_data(app=None):
             if not os.environ.get('ALLOW_PROD_SEED', '').lower() == 'true':
                 raise RuntimeError("Refused to seed: Running in non-development/production mode. Set ALLOW_PROD_SEED=true to override.")
 
-        # Safeguard 2: Check database URL for non-local PostgreSQL
-        db_uri = str(db.engine.url)
-        if 'postgresql' in db_uri and not os.environ.get('ALLOW_PROD_SEED', '').lower() == 'true':
-            raise RuntimeError("Refused to seed: Remote/PostgreSQL database detected without ALLOW_PROD_SEED=true.")
+        # Safeguard 2: Block remote PostgreSQL databases unless explicitly overridden
+        db_host = db.engine.url.host
+        if db_host and db_host not in ('localhost', '127.0.0.1', '::1') and os.environ.get('ALLOW_PROD_SEED', '').lower() != 'true':
+            raise RuntimeError("Refused to seed: Remote PostgreSQL database detected without ALLOW_PROD_SEED=true.")
 
         try:
             # Check or create demo user
@@ -120,7 +119,7 @@ def seed_demo_data(app=None):
             # Query existing demo user transactions to prevent duplicate records
             existing_txns = Transaction.query.filter_by(user_id=user.id).all()
             existing_signatures = set(
-                (t.date, t.type, t.category, f"{float(t.amount):.2f}", (t.note or "").strip())
+                (t.date, t.type, t.category, f"{Decimal(t.amount):.2f}", (t.note or "").strip())
                 for t in existing_txns
             )
 
@@ -132,7 +131,7 @@ def seed_demo_data(app=None):
                 if txn_type not in ('income', 'expense'):
                     continue
 
-                sig = (date_str, txn_type, category, f"{float(amount_str):.2f}", note.strip())
+                sig = (date_str, txn_type, category, f"{Decimal(amount_str):.2f}", note.strip())
                 if sig in existing_signatures:
                     continue  # Idempotent skip
 

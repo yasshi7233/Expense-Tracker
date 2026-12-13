@@ -7,14 +7,18 @@ import base64
 # Warm, modern, cohesive finance palette
 PALETTE = ['#0F766E', '#2563EB', '#D97706', '#E11D48', '#7C3AED', '#0284C7', '#059669', '#64748B']
 
+
 def make_pie_chart(categories, amounts):
     if not categories:
         return None
     fig, ax = plt.subplots(figsize=(6, 4.5), facecolor='#FFFFFF')
     ax.set_facecolor('#FFFFFF')
 
+    # Convert Decimal amounts to float only at the Matplotlib rendering boundary.
+    plot_amounts = [float(a) for a in amounts]
+
     wedges, texts, autotexts = ax.pie(
-        amounts,
+        plot_amounts,
         labels=categories,
         autopct='%1.1f%%',
         colors=PALETTE[:len(categories)],
@@ -34,16 +38,21 @@ def make_pie_chart(categories, amounts):
     plt.tight_layout()
     return _encode_chart(fig)
 
+
 def make_bar_chart(months, incomes, expenses):
     if not months:
         return None
     fig, ax = plt.subplots(figsize=(7.5, 4.5), facecolor='#FFFFFF')
     ax.set_facecolor('#FFFFFF')
 
+    # Convert Decimal amounts to float only at the Matplotlib rendering boundary.
+    plot_incomes = [float(v) for v in incomes]
+    plot_expenses = [float(v) for v in expenses]
+
     x = range(len(months))
     width = 0.35
-    ax.bar([i - width/2 for i in x], incomes, width, label='Income', color='#0F766E', alpha=0.9, edgecolor='none', zorder=3)
-    ax.bar([i + width/2 for i in x], expenses, width, label='Expense', color='#E11D48', alpha=0.9, edgecolor='none', zorder=3)
+    ax.bar([i - width/2 for i in x], plot_incomes, width, label='Income', color='#0F766E', alpha=0.9, edgecolor='none', zorder=3)
+    ax.bar([i + width/2 for i in x], plot_expenses, width, label='Expense', color='#E11D48', alpha=0.9, edgecolor='none', zorder=3)
 
     ax.set_ylabel('Amount (Rs.)', fontsize=9.5, color='#64748B')
     ax.set_title('Monthly Income vs Expense', fontsize=12, fontweight='bold', color='#243447', pad=12)
@@ -63,6 +72,7 @@ def make_bar_chart(months, incomes, expenses):
 
     plt.tight_layout()
     return _encode_chart(fig)
+
 
 def _encode_chart(fig):
     buf = io.BytesIO()
